@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Boxing Game</title>
+    <style>
+        body { margin: 0; background-color: #000; font-family: sans-serif; }
+        canvas { display: block; }
+        #ui-container {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            color: white;
+            font-size: 24px;
+            text-shadow: 2px 2px 4px #000000;
+            display: flex;
+            justify-content: space-between;
+        }
+        #controls-hint {
+            position: absolute;
+            bottom: 60px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 16px;
+            text-shadow: 1px 1px 2px #000;
+        }
+        .slider-container {
+            position: absolute;
+            bottom: 20px;
+            color: white;
+            background-color: rgba(0,0,0,0.5);
+            padding: 10px;
+            border-radius: 5px;
+            display: flex;
+            flex-direction: column;
+        }
+        #difficulty-container {
+            right: 20px;
+        }
+        #zoom-container {
+            left: 20px;
+        }
+        .slider-container label {
+            vertical-align: middle;
+        }
+        .slider-container input {
+            vertical-align: middle;
+        }
+        #game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            text-align: center;
+            text-shadow: 3px 3px 6px #000;
+            display: none;
+            background-color: rgba(0, 0, 0, 0.7);
+            padding: 40px;
+            border-radius: 15px;
+            border: 2px solid #FFD700;
+        }
+        #game-over-title {
+            font-size: 80px;
+            font-weight: bold;
+            color: #FFD700;
+        }
+        #record-display {
+            font-size: 32px;
+            margin: 20px 0;
+        }
+        #play-again-button {
+            font-size: 28px;
+            padding: 15px 30px;
+            background-color: #FFD700;
+            color: black;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        #play-again-button:hover {
+            background-color: #ffffff;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui-container">
+        <div id="player-health">Player HP: 100</div>
+        <div id="opponent-health">Opponent HP: 100</div>
+    </div>
+    <div id="controls-hint">
+        <b>Controls:</b> WASD to Move | Q/E or Space Bar to Punch | C to Change Camera
+    </div>
+    <div id="difficulty-container" class="slider-container">
+        <div>
+            <label for="difficulty">Difficulty:</label>
+            <span id="difficulty-label">Normal</span>
+        </div>
+        <input type="range" id="difficulty" name="difficulty" min="1" max="5" value="3">
+    </div>
+    <div id="zoom-container" class="slider-container">
+        <label for="zoom">3rd Person Zoom</label>
+        <input type="range" id="zoom" name="zoom" min="6" max="15" value="8">
+    </div>
+    <div id="game-over">
+        <div id="game-over-title"></div>
+        <div id="record-display"></div>
+        <button id="play-again-button">Play Again</button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // --- BASIC SETUP ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1a1a);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        // --- LIGHTING ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+        const spotLight = new THREE.SpotLight(0xffffff, 0.9, 100, Math.PI / 4, 0.5, 2);
+        spotLight.position.set(0, 30, 0);
+        spotLight.castShadow = true;
+        scene.add(spotLight);
+
+        // --- BOXING RING ---
+        function createBoxingRing() {
+            const ring = new THREE.Group();
+            scene.add(ring);
+            const floorGeometry = new THREE.PlaneGeometry(22, 22);
+            const floorMaterial = new THREE.MeshPhongMaterial({ color: 0x4a4a4a });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            ring.add(floor);
+            const canvasGeometry = new THREE.BoxGeometry(16, 0.2, 16);
+            const canvasMaterial = new THREE.MeshPhongMaterial({ color: 0x0055ff });
+            const canvas = new THREE.Mesh(canvasGeometry, canvasMaterial);
+            canvas.position.y = 0.1;
+            canvas.receiveShadow = true;
+            ring.add(canvas);
+            const postGeometry = new THREE.CylinderGeometry(0.2, 0.2, 3, 16);
+            const postMaterial = new THREE.MeshPhongMaterial({ color: 0xeeeeee });
+            const postPositions = [
+                { x: 8.5, z: 8.5 }, { x: -8.5, z: 8.5 },
+                { x: 8.5, z: -8.5 }, { x: -8.5, z: -8.5 }
+            ];
+            postPositions.forEach(pos => {
+                const post = new THREE.Mesh(postGeometry, postMaterial);
+                post.position.set(pos.x, 1.5, pos.z);
+                post.castShadow = true;
+                ring.add(post);
+            });
+            const ropeMaterial = new THREE.MeshPhongMaterial({ color: 0xff0000 });
+            const ropeHeights = [1, 1.8, 2.6];
+            const ropeRadius = 0.05;
+            const ropeLength = 17;
+
+            ropeHeights.forEach(h => {
+                const frontRope = new THREE.Mesh(new THREE.CylinderGeometry(ropeRadius, ropeRadius, ropeLength, 12), ropeMaterial);
+                frontRope.position.set(0, h, 8.5);
+                frontRope.rotation.z = Math.PI / 2;
+                ring.add(frontRope);
+                const backRope = new THREE.Mesh(new THREE.CylinderGeometry(ropeRadius, ropeRadius, ropeLength, 12), ropeMaterial);
+                backRope.position.set(0, h, -8.5);
+                backRope.rotation.z = Math.PI / 2;
+                ring.add(backRope);
+                const leftRope = new THREE.Mesh(new THREE.CylinderGeometry(ropeRadius, ropeRadius, ropeLength, 12), ropeMaterial);
+                leftRope.position.set(-8.5, h, 0);
+                leftRope.rotation.x = Math.PI / 2;
+                ring.add(leftRope);
+                const rightRope = new THREE.Mesh(new THREE.CylinderGeometry(ropeRadius, ropeRadius, ropeLength, 12), ropeMaterial);
+                rightRope.position.set(8.5, h, 0);
+                rightRope.rotation.x = Math.PI / 2;
+                ring.add(rightRope);
+            });
+        }
+        createBoxingRing();
+
+        // --- BOXER MODEL ---
+        function createBoxer(playerColor, gloveColor) {
+            const boxer = new THREE.Group();
+            const bodyMaterial = new THREE.MeshPhongMaterial({ color: playerColor });
+            const skinMaterial = new THREE.MeshPhongMaterial({ color: 0xffddaa });
+            const gloveMaterial = new THREE.MeshPhongMaterial({ color: gloveColor });
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.4, 1.8, 32), bodyMaterial);
+            body.position.y = 1.1;
+            boxer.add(body);
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.5, 32, 32), skinMaterial);
+            head.position.y = 2.25;
+            body.add(head);
+            const leftShoulder = new THREE.Group();
+            leftShoulder.position.set(-0.6, 1.6, 0);
+            boxer.add(leftShoulder);
+            const leftUpperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.8, 32), skinMaterial);
+            leftUpperArm.position.y = -0.4;
+            leftShoulder.add(leftUpperArm);
+            const leftElbow = new THREE.Group();
+            leftElbow.position.y = -0.4;
+            leftUpperArm.add(leftElbow);
+            const leftForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.7, 32), skinMaterial);
+            leftForearm.position.y = -0.35;
+            leftElbow.add(leftForearm);
+            const leftGlove = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 16), gloveMaterial);
+            leftGlove.position.y = -0.35;
+            leftForearm.add(leftGlove);
+            const rightShoulder = new THREE.Group();
+            rightShoulder.position.set(0.6, 1.6, 0);
+            boxer.add(rightShoulder);
+            const rightUpperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.8, 32), skinMaterial);
+            rightUpperArm.position.y = -0.4;
+            rightShoulder.add(rightUpperArm);
+            const rightElbow = new THREE.Group();
+            rightElbow.position.y = -0.4;
+            rightUpperArm.add(rightElbow);
+            const rightForearm = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.7, 32), skinMaterial);
+            rightForearm.position.y = -0.35;
+            rightElbow.add(rightForearm);
+            const rightGlove = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 16), gloveMaterial);
+            rightGlove.position.y = -0.35;
+            rightForearm.add(rightGlove);
+            const hipMaterial = new THREE.MeshPhongMaterial({ color: 0x333333 });
+            const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 1.2, 32), hipMaterial);
+            leftLeg.position.set(-0.25, -0.6, 0);
+            body.add(leftLeg);
+            const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 1.2, 32), hipMaterial);
+            rightLeg.position.set(0.25, -0.6, 0);
+            body.add(rightLeg);
+            boxer.userData = { leftShoulder, leftElbow, rightShoulder, rightElbow, leftGlove, rightGlove, body };
+            boxer.traverse(child => { if (child.isMesh) child.castShadow = true; });
+            return boxer;
+        }
+
+        // --- PLAYER & OPPONENT SETUP ---
+        const player = createBoxer(0x0077ff, 0xff4444);
+        const opponent = createBoxer(0x990000, 0x333333);
+        scene.add(player);
+        scene.add(opponent);
+        
+        // --- GAME STATE & CONTROLS ---
+        let playerHP, opponentHP, gameOver;
+        let wins = 0, losses = 0;
+        let cameraMode = 'ringside';
+        let cameraDistance = 8;
+        let lastSpacePunch = 'right';
+        const playerState = { isPunchingLeft: false, isPunchingRight: false, leftPunchProgress: 0, rightPunchProgress: 0, hasHitLeft: false, hasHitRight: false };
+        const opponentState = { isPunchingLeft: false, isPunchingRight: false, leftPunchProgress: 0, rightPunchProgress: 0, hasHitLeft: false, hasHitRight: false, punchCooldown: 2, moveCooldown: 2, moveDirection: new THREE.Vector3() };
+        const PUNCH_SPEED = 7;
+        const RING_LIMIT = 7.5;
+        
+        let difficultySettings = { moveSpeed: 1.5, punchCooldownFactor: 1.0 };
+        
+        const gameOverDiv = document.getElementById('game-over');
+        const gameOverTitle = document.getElementById('game-over-title');
+        const recordDisplay = document.getElementById('record-display');
+        const difficultySlider = document.getElementById('difficulty');
+        const difficultyLabel = document.getElementById('difficulty-label');
+        const zoomSlider = document.getElementById('zoom');
+        
+        document.getElementById('play-again-button').addEventListener('click', resetGame);
+
+        difficultySlider.addEventListener('input', (e) => {
+            const value = parseInt(e.target.value);
+            const labels = ['Easiest', 'Easy', 'Normal', 'Hard', 'Hardest'];
+            difficultyLabel.textContent = labels[value - 1];
+            
+            switch (value) {
+                case 1: difficultySettings = { moveSpeed: 1.0, punchCooldownFactor: 1.5 }; break;
+                case 2: difficultySettings = { moveSpeed: 1.2, punchCooldownFactor: 1.25 }; break;
+                case 3: difficultySettings = { moveSpeed: 1.5, punchCooldownFactor: 1.0 }; break;
+                case 4: difficultySettings = { moveSpeed: 1.8, punchCooldownFactor: 0.75 }; break;
+                case 5: difficultySettings = { moveSpeed: 2.2, punchCooldownFactor: 0.5 }; break;
+            }
+        });
+
+        zoomSlider.addEventListener('input', (e) => {
+            cameraDistance = parseInt(e.target.value);
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (gameOver) return;
+            const key = e.key.toLowerCase();
+            const code = e.code;
+            
+            const moveStep = 0.4;
+            const forward = new THREE.Vector3();
+            player.getWorldDirection(forward);
+            const right = new THREE.Vector3().crossVectors(player.up, forward).normalize();
+            
+            if (key === 'w') player.position.add(forward.multiplyScalar(moveStep));
+            if (key === 's') player.position.add(forward.multiplyScalar(-moveStep));
+            if (key === 'a') player.position.add(right.multiplyScalar(moveStep));
+            if (key === 'd') player.position.add(right.multiplyScalar(-moveStep));
+            
+            if (key === 'q' && !playerState.isPunchingLeft) {
+                playerState.isPunchingLeft = true;
+                playerState.leftPunchProgress = 0;
+                playerState.hasHitLeft = false;
+            }
+            if (key === 'e' && !playerState.isPunchingRight) {
+                playerState.isPunchingRight = true;
+                playerState.rightPunchProgress = 0;
+                playerState.hasHitRight = false;
+            }
+            if (code === 'Space') {
+                e.preventDefault();
+                if (lastSpacePunch === 'right' && !playerState.isPunchingLeft) {
+                    playerState.isPunchingLeft = true;
+                    playerState.leftPunchProgress = 0;
+                    playerState.hasHitLeft = false;
+                    lastSpacePunch = 'left';
+                } else if (lastSpacePunch === 'left' && !playerState.isPunchingRight) {
+                    playerState.isPunchingRight = true;
+                    playerState.rightPunchProgress = 0;
+                    playerState.hasHitRight = false;
+                    lastSpacePunch = 'right';
+                }
+            }
+            if (key === 'c') {
+                cameraMode = cameraMode === 'ringside' ? 'thirdperson' : 'ringside';
+            }
+        });
+        
+        // --- ANIMATION & GAME LOGIC LOOP ---
+        const clock = new THREE.Clock();
+        const opponentGloveBox = new THREE.Box3(), playerGloveBox = new THREE.Box3();
+        const playerBodyBox = new THREE.Box3(), opponentBodyBox = new THREE.Box3();
+
+        // REUSABLE PUNCH ANIMATION FOR BOTH PLAYER AND OPPONENT
+        function animatePunch(boxer, state, delta) {
+            const returnSpeed = 0.1;
+            // Left Punch
+            if(state.isPunchingLeft) {
+                state.leftPunchProgress += delta * PUNCH_SPEED;
+                const progress = Math.min(state.leftPunchProgress, 1);
+                const animPhase = Math.sin(progress * Math.PI);
+                boxer.userData.leftShoulder.rotation.x = 0.8 - 1.6 * animPhase;
+                boxer.userData.leftElbow.rotation.x = -1.8 + 1.8 * animPhase;
+                if(progress >= 1) state.isPunchingLeft = false;
+            } else {
+                boxer.userData.leftShoulder.rotation.x += (0.8 - boxer.userData.leftShoulder.rotation.x) * returnSpeed;
+                boxer.userData.leftElbow.rotation.x += (-1.8 - boxer.userData.leftElbow.rotation.x) * returnSpeed;
+            }
+            // Right Punch
+            if(state.isPunchingRight) {
+                state.rightPunchProgress += delta * PUNCH_SPEED;
+                const progress = Math.min(state.rightPunchProgress, 1);
+                const animPhase = Math.sin(progress * Math.PI);
+                boxer.userData.rightShoulder.rotation.x = 0.8 - 1.6 * animPhase;
+                boxer.userData.rightElbow.rotation.x = -1.8 + 1.8 * animPhase;
+                if(progress >= 1) state.isPunchingRight = false;
+            } else {
+                boxer.userData.rightShoulder.rotation.x += (0.8 - boxer.userData.rightShoulder.rotation.x) * returnSpeed;
+                boxer.userData.rightElbow.rotation.x += (-1.8 - boxer.userData.rightElbow.rotation.x) * returnSpeed;
+            }
+        }
+        
+        function handleAiMovement(delta) {
+            opponentState.moveCooldown -= delta;
+            if (opponentState.moveCooldown <= 0) {
+                const action = Math.random();
+                if (action < 0.25) opponentState.moveDirection.set(1, 0, 0);
+                else if (action < 0.5) opponentState.moveDirection.set(-1, 0, 0);
+                else if (action < 0.75) opponentState.moveDirection.set(0, 0, 1);
+                else opponentState.moveDirection.set(0, 0, -1);
+                opponentState.moveCooldown = (Math.random() * 1.5 + 0.5) * difficultySettings.punchCooldownFactor;
+            }
+            const aiMoveSpeed = difficultySettings.moveSpeed;
+            opponent.position.add(opponentState.moveDirection.clone().multiplyScalar(aiMoveSpeed * delta));
+        }
+
+        function clampPositions() {
+            player.position.x = THREE.MathUtils.clamp(player.position.x, -RING_LIMIT, RING_LIMIT);
+            player.position.z = THREE.MathUtils.clamp(player.position.z, -RING_LIMIT, RING_LIMIT);
+            opponent.position.x = THREE.MathUtils.clamp(opponent.position.x, -RING_LIMIT, RING_LIMIT);
+            opponent.position.z = THREE.MathUtils.clamp(opponent.position.z, -RING_LIMIT, RING_LIMIT);
+        }
+
+        function updateCamera() {
+            const smoothing = 0.1;
+            if (cameraMode === 'ringside') {
+                const targetPosition = new THREE.Vector3(0, 8, 18);
+                const lookAtPosition = new THREE.Vector3(0, 2, 0);
+                camera.position.lerp(targetPosition, smoothing);
+                const tempLookAt = new THREE.Vector3();
+                camera.getWorldDirection(tempLookAt).add(camera.position);
+                tempLookAt.lerp(lookAtPosition, smoothing);
+                camera.lookAt(tempLookAt);
+            } else { // 'thirdperson' mode
+                const direction = new THREE.Vector3();
+                player.getWorldDirection(direction); // Get player's forward direction
+                
+                const offset = direction.multiplyScalar(-cameraDistance); // Use zoom slider value
+                const targetPosition = player.position.clone().add(offset);
+                targetPosition.y = player.position.y + (cameraDistance / 2); // Raise camera
+
+                camera.position.lerp(targetPosition, smoothing);
+
+                const opponentLookAt = opponent.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+                const tempTarget = new THREE.Vector3();
+                camera.getWorldDirection(tempTarget).add(camera.position);
+                tempTarget.lerp(opponentLookAt, smoothing);
+                camera.lookAt(tempTarget);
+            }
+        }
+
+        function checkWinCondition() {
+            if (gameOver) return;
+            let matchOver = false;
+            if (opponentHP <= 0) {
+                gameOverTitle.innerText = "YOU WIN!";
+                wins++;
+                matchOver = true;
+            } else if (playerHP <= 0) {
+                gameOverTitle.innerText = "YOU LOSE";
+                losses++;
+                matchOver = true;
+            }
+            if(matchOver) {
+                gameOver = true;
+                recordDisplay.innerText = `Record: ${wins} Wins - ${losses} Losses`;
+                gameOverDiv.style.display = 'block';
+            }
+        }
+
+        function resetGame() {
+            playerHP = 100;
+            opponentHP = 100;
+            gameOver = false;
+            player.position.set(0, 0, 4);
+            opponent.position.set(0, 0, -4);
+            player.lookAt(opponent.position);
+            opponent.lookAt(player.position);
+            playerState.isPunchingLeft = false;
+            playerState.isPunchingRight = false;
+            document.getElementById('player-health').innerText = `Player HP: ${playerHP}`;
+            document.getElementById('opponent-health').innerText = `Opponent HP: ${opponentHP}`;
+            gameOverDiv.style.display = 'none';
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            
+            if (!gameOver) {
+                handleAiMovement(delta);
+                clampPositions();
+                player.lookAt(opponent.position);
+                opponent.lookAt(player.position);
+                
+                animatePunch(player, playerState, delta);
+                animatePunch(opponent, opponentState, delta);
+
+                opponentState.punchCooldown -= delta;
+                if (opponentState.punchCooldown <= 0 && !opponentState.isPunchingLeft && !opponentState.isPunchingRight) {
+                    if (player.position.distanceTo(opponent.position) < 6) {
+                        if (Math.random() > 0.5) {
+                            opponentState.isPunchingLeft = true;
+                            opponentState.leftPunchProgress = 0;
+                            opponentState.hasHitLeft = false;
+                        } else {
+                            opponentState.isPunchingRight = true;
+                            opponentState.rightPunchProgress = 0;
+                            opponentState.hasHitRight = false;
+                        }
+                    }
+                    opponentState.punchCooldown = (Math.random() * 1.5 + 0.5) * difficultySettings.punchCooldownFactor;
+                }
+                
+                // Player Punch Collision
+                if (playerState.isPunchingLeft && !playerState.hasHitLeft) {
+                    playerGloveBox.setFromObject(player.userData.leftGlove);
+                    opponentBodyBox.setFromObject(opponent.userData.body);
+                    if (playerGloveBox.intersectsBox(opponentBodyBox)) {
+                        opponentHP -= 10;
+                        playerState.hasHitLeft = true;
+                        document.getElementById('opponent-health').innerText = `Opponent HP: ${Math.max(0, opponentHP)}`;
+                        checkWinCondition();
+                    }
+                }
+                if (playerState.isPunchingRight && !playerState.hasHitRight) {
+                    playerGloveBox.setFromObject(player.userData.rightGlove);
+                    opponentBodyBox.setFromObject(opponent.userData.body);
+                    if (playerGloveBox.intersectsBox(opponentBodyBox)) {
+                        opponentHP -= 10;
+                        playerState.hasHitRight = true;
+                        document.getElementById('opponent-health').innerText = `Opponent HP: ${Math.max(0, opponentHP)}`;
+                        checkWinCondition();
+                    }
+                }
+
+                // Opponent Punch Collision
+                if (opponentState.isPunchingLeft && !opponentState.hasHitLeft) {
+                    opponentGloveBox.setFromObject(opponent.userData.leftGlove);
+                    playerBodyBox.setFromObject(player.userData.body);
+                    if (opponentGloveBox.intersectsBox(playerBodyBox)) {
+                        playerHP -= 10;
+                        opponentState.hasHitLeft = true;
+                        document.getElementById('player-health').innerText = `Player HP: ${Math.max(0, playerHP)}`;
+                        checkWinCondition();
+                    }
+                }
+                if (opponentState.isPunchingRight && !opponentState.hasHitRight) {
+                    opponentGloveBox.setFromObject(opponent.userData.rightGlove);
+                    playerBodyBox.setFromObject(player.userData.body);
+                    if (opponentGloveBox.intersectsBox(playerBodyBox)) {
+                        playerHP -= 10;
+                        opponentState.hasHitRight = true;
+                        document.getElementById('player-health').innerText = `Player HP: ${Math.max(0, playerHP)}`;
+                        checkWinCondition();
+                    }
+                }
+            }
+            
+            updateCamera();
+            renderer.render(scene, camera);
+        }
+
+        resetGame();
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
